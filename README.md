@@ -1,10 +1,11 @@
 -- lag-fix.lua | Roblox LocalScript | StarterPlayerScripts
--- v2: pcall wrap, Attachment fix, GUI bật/tắt từng tính năng, draggable
+-- v3: UI đẹp hơn — gradient, bo góc lớn, animation mượt, thu gọn được
 
-local Players        = game:GetService("Players")
+local Players         = game:GetService("Players")
 local ContentProvider = game:GetService("ContentProvider")
-local RunService     = game:GetService("RunService")
+local RunService      = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local TweenService    = game:GetService("TweenService")
 
 local player    = Players.LocalPlayer
 local playerGui = player.PlayerGui
@@ -21,9 +22,7 @@ local function killIdleAnims(root)
                 local anim = obj:FindFirstChildOfClass("Animator")
                 if anim then
                     for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
-                        if tr.Name:lower():find("idle") then
-                            tr:Stop(0)
-                        end
+                        if tr.Name:lower():find("idle") then tr:Stop(0) end
                     end
                 end
             end
@@ -84,7 +83,7 @@ local function throttleParticles()
         pcall(function()
             if obj:IsA("ParticleEmitter") or obj:IsA("Beam") then
                 local p = obj.Parent
-                if p and p:IsA("Attachment") then p = p.Parent end -- fix Attachment
+                if p and p:IsA("Attachment") then p = p.Parent end
                 if p and p:IsA("BasePart") then
                     obj.Enabled = (p.Position - camPos).Magnitude <= DIST
                 end
@@ -96,9 +95,7 @@ end
 local function reEnableParticles()
     for _, obj in ipairs(workspace:GetDescendants()) do
         pcall(function()
-            if obj:IsA("ParticleEmitter") or obj:IsA("Beam") then
-                obj.Enabled = true
-            end
+            if obj:IsA("ParticleEmitter") or obj:IsA("Beam") then obj.Enabled = true end
         end)
     end
 end
@@ -115,24 +112,64 @@ local function buildGui()
     sg.Parent      = playerGui
 
     local frame = Instance.new("Frame")
-    frame.Size            = UDim2.new(0, 185, 0, 235)
-    frame.Position        = UDim2.new(0, 12, 0.5, -117)
-    frame.BackgroundColor3 = Color3.fromRGB(14, 14, 20)
-    frame.BorderSizePixel = 0
-    frame.Parent          = sg
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    frame.Size             = UDim2.new(0, 200, 0, 270)
+    frame.Position         = UDim2.new(0, 14, 0.5, -135)
+    frame.BackgroundColor3 = Color3.fromRGB(18, 18, 26)
+    frame.BorderSizePixel  = 0
+    frame.ClipsDescendants = true
+    frame.Parent           = sg
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
 
-    -- Title / drag handle
-    local title = Instance.new("TextLabel")
-    title.Size             = UDim2.new(1, 0, 0, 32)
-    title.BackgroundColor3 = Color3.fromRGB(28, 28, 42)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color      = Color3.fromRGB(90, 130, 220)
+    stroke.Thickness  = 1
+    stroke.Transparency = 0.5
+    stroke.Parent     = frame
+
+    -- Title bar với gradient
+    local title = Instance.new("Frame")
+    title.Size             = UDim2.new(1, 0, 0, 38)
+    title.BackgroundColor3 = Color3.fromRGB(35, 35, 55)
     title.BorderSizePixel  = 0
-    title.Text             = "⚡  LAG FIX"
-    title.TextColor3       = Color3.fromRGB(160, 210, 255)
-    title.TextSize         = 13
-    title.Font             = Enum.Font.GothamBold
     title.Parent           = frame
-    Instance.new("UICorner", title).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", title).CornerRadius = UDim.new(0, 14)
+
+    local gradient = Instance.new("UIGradient")
+    gradient.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(70, 90, 190)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(130, 70, 200)),
+    }
+    gradient.Rotation = 20
+    gradient.Parent   = title
+
+    local titleText = Instance.new("TextLabel")
+    titleText.Size             = UDim2.new(1, -40, 1, 0)
+    titleText.Position         = UDim2.new(0, 12, 0, 0)
+    titleText.BackgroundTransparency = 1
+    titleText.Text             = "⚡ LAG FIX"
+    titleText.TextColor3       = Color3.new(1, 1, 1)
+    titleText.TextSize         = 14
+    titleText.Font             = Enum.Font.GothamBold
+    titleText.TextXAlignment   = Enum.TextXAlignment.Left
+    titleText.Parent           = title
+
+    -- Nút thu gọn
+    local collapseBtn = Instance.new("TextButton")
+    collapseBtn.Size             = UDim2.new(0, 26, 0, 26)
+    collapseBtn.Position         = UDim2.new(1, -32, 0, 6)
+    collapseBtn.BackgroundTransparency = 1
+    collapseBtn.Text             = "–"
+    collapseBtn.TextColor3       = Color3.new(1, 1, 1)
+    collapseBtn.TextSize         = 20
+    collapseBtn.Font             = Enum.Font.GothamBold
+    collapseBtn.Parent           = title
+
+    -- Body chứa các nút
+    local body = Instance.new("Frame")
+    body.Size             = UDim2.new(1, 0, 1, -38)
+    body.Position         = UDim2.new(0, 0, 0, 38)
+    body.BackgroundTransparency = 1
+    body.Parent           = frame
 
     -- Drag
     local dragging, ds, sp
@@ -157,64 +194,103 @@ local function buildGui()
         end
     end)
 
+    -- Collapse toggle (animate chiều cao)
+    local collapsed = false
+    local fullH, smallH = 270, 38
+    collapseBtn.MouseButton1Click:Connect(function()
+        collapsed = not collapsed
+        collapseBtn.Text = collapsed and "+" or "–"
+        TweenService:Create(frame, TweenInfo.new(0.25, Enum.EasingStyle.Quad),
+            { Size = UDim2.new(0, 200, 0, collapsed and smallH or fullH) }
+        ):Play()
+    end)
+
     local function clr(on) return on
-        and Color3.fromRGB(35, 170, 90)
-        or  Color3.fromRGB(160, 50, 50)
+        and Color3.fromRGB(40, 175, 100)
+        or  Color3.fromRGB(175, 60, 60)
     end
 
-    local function toggle(label, yOff, startOn, onFlip)
-        local btn = Instance.new("TextButton")
-        btn.Size             = UDim2.new(1, -16, 0, 34)
-        btn.Position         = UDim2.new(0, 8, 0, yOff)
-        btn.BackgroundColor3 = clr(startOn)
-        btn.BorderSizePixel  = 0
-        btn.Text             = (startOn and "✓ " or "✗ ") .. label
-        btn.TextColor3       = Color3.fromRGB(235, 235, 235)
-        btn.TextSize         = 12
-        btn.Font             = Enum.Font.Gotham
-        btn.Parent           = frame
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
-
-        local on = startOn
-        btn.MouseButton1Click:Connect(function()
-            on = not on
-            btn.BackgroundColor3 = clr(on)
-            btn.Text = (on and "✓ " or "✗ ") .. label
-            onFlip(on)
+    local function hoverFx(btn, baseColor)
+        btn.MouseEnter:Connect(function()
+            TweenService:Create(btn, TweenInfo.new(0.12), {
+                BackgroundColor3 = baseColor():Lerp(Color3.new(1,1,1), 0.15)
+            }):Play()
+        end)
+        btn.MouseLeave:Connect(function()
+            TweenService:Create(btn, TweenInfo.new(0.12), {
+                BackgroundColor3 = baseColor()
+            }):Play()
         end)
     end
 
-    local function action(label, yOff, fn)
+    local function toggle(icon, label, yOff, startOn, onFlip)
         local btn = Instance.new("TextButton")
-        btn.Size             = UDim2.new(1, -16, 0, 34)
-        btn.Position         = UDim2.new(0, 8, 0, yOff)
-        btn.BackgroundColor3 = Color3.fromRGB(45, 75, 155)
+        btn.Size             = UDim2.new(1, -20, 0, 36)
+        btn.Position         = UDim2.new(0, 10, 0, yOff)
+        btn.BackgroundColor3 = clr(startOn)
         btn.BorderSizePixel  = 0
-        btn.Text             = "▶ " .. label
-        btn.TextColor3       = Color3.fromRGB(235, 235, 235)
-        btn.TextSize         = 12
-        btn.Font             = Enum.Font.Gotham
-        btn.Parent           = frame
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+        btn.Text             = icon .. "  " .. label
+        btn.TextColor3       = Color3.new(1, 1, 1)
+        btn.TextSize         = 13
+        btn.Font             = Enum.Font.GothamMedium
+        btn.TextXAlignment   = Enum.TextXAlignment.Left
+        btn.AutoButtonColor  = false
+        btn.Parent           = body
+        local pad = Instance.new("UIPadding", btn)
+        pad.PaddingLeft = UDim.new(0, 12)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+
+        local on = startOn
+        local function base() return clr(on) end
+        hoverFx(btn, base)
 
         btn.MouseButton1Click:Connect(function()
-            btn.Text             = "⏳ " .. label
-            btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            on = not on
+            local target = clr(on)
+            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundColor3 = target }):Play()
+            btn.Text = icon .. "  " .. label
+            onFlip(on)
+        end)
+        return btn
+    end
+
+    local function action(icon, label, yOff, fn)
+        local btn = Instance.new("TextButton")
+        btn.Size             = UDim2.new(1, -20, 0, 36)
+        btn.Position         = UDim2.new(0, 10, 0, yOff)
+        btn.BackgroundColor3 = Color3.fromRGB(55, 90, 180)
+        btn.BorderSizePixel  = 0
+        btn.Text             = icon .. "  " .. label
+        btn.TextColor3       = Color3.new(1, 1, 1)
+        btn.TextSize         = 13
+        btn.Font             = Enum.Font.GothamMedium
+        btn.TextXAlignment   = Enum.TextXAlignment.Left
+        btn.AutoButtonColor  = false
+        btn.Parent           = body
+        local pad = Instance.new("UIPadding", btn)
+        pad.PaddingLeft = UDim.new(0, 12)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+
+        hoverFx(btn, function() return Color3.fromRGB(55, 90, 180) end)
+
+        btn.MouseButton1Click:Connect(function()
+            btn.Text             = "⏳  " .. label
+            TweenService:Create(btn, TweenInfo.new(0.15), { BackgroundColor3 = Color3.fromRGB(70, 70, 80) }):Play()
             task.spawn(function()
                 fn()
-                task.wait(0.4)
-                btn.Text             = "✓ " .. label
-                btn.BackgroundColor3 = Color3.fromRGB(35, 120, 55)
+                task.wait(0.35)
+                btn.Text = "✓  " .. label
+                TweenService:Create(btn, TweenInfo.new(0.2), { BackgroundColor3 = Color3.fromRGB(40, 140, 70) }):Play()
             end)
         end)
     end
 
-    local Y, G = 36, 39
-    toggle("Idle Anims",    Y, true,  function(on) state.anims     = on; if on then killIdleAnims(workspace) end end) Y += G
-    toggle("Particles",     Y, true,  function(on) state.particles = on; if not on then reEnableParticles() end end) Y += G
-    toggle("Small Shadows", Y, true,  function(on) state.shadows   = on; if on then applyShadows() end end)          Y += G
-    action("Preload Images",Y, preloadImages)                                                                         Y += G
-    action("Xóa Text Rỗng", Y, pruneEmptyText)
+    local Y, G = 14, 42
+    toggle("🏃", "Idle Anims",    Y, true, function(on) state.anims     = on; if on then killIdleAnims(workspace) end end) Y += G
+    toggle("✨", "Particles",     Y, true, function(on) state.particles = on; if not on then reEnableParticles() end end) Y += G
+    toggle("🌑", "Small Shadows", Y, true, function(on) state.shadows   = on; if on then applyShadows() end end)          Y += G
+    action("🖼️", "Preload Images", Y, preloadImages)                                                                      Y += G
+    action("🗑️", "Xóa Text Rỗng",  Y, pruneEmptyText)
 end
 
 -- ===== HEARTBEAT =====
