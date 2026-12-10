@@ -1,0 +1,1001 @@
+-- SUP Fix Lag Menu (Roblox Lua - Custom 4-Point Star Icon, Full State Restore, FPS Cap)
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Terrain = workspace:FindFirstChildOfClass("Terrain")
+
+local player = Players.LocalPlayer
+local parentGui = gethui and gethui() or CoreGui or player:WaitForChild("PlayerGui")
+
+local CUSTOM_SKY_ID = "rbxassetid://116977756593746"
+
+-- Xoa menu cu neu chay lai
+if parentGui:FindFirstChild("SUP_FixLag_UI") then
+    parentGui:FindFirstChild("SUP_FixLag_UI"):Destroy()
+end
+
+-- Bien trang thai
+local isLoopEnabled = true
+local isRemoveParticles = false
+local isRemoveWorldUI = false
+local activeMode = 0 -- 0: Tat, 30: 30%, 70: 70%, 100: 100%
+local descConnection = nil
+local lightingConnection = nil
+local playerGuiConnection = nil
+local fpsLimitConnection = nil
+local customSkyInstance = nil
+local toggleUpdaters = {}
+
+-- Cac moc FPS
+local fpsSteps = {5, 10, 20, 30, 50, 60, 240}
+local currentFpsIndex = 7 -- Mac dinh 240 (Max)
+
+-- Kho luu tru trang thai goc de hoan tra (Backup Storage)
+local backupProps = setmetatable({}, { __mode = "k" })
+local hiddenInstances = setmetatable({}, { __mode = "k" })
+local lightingBackup = {}
+local terrainBackup = {}
+local originalQuality = Enum.QualityLevel.Automatic
+
+pcall(function()
+    originalQuality = settings().Rendering.QualityLevel
+end)
+
+-- ==========================================
+-- HE THONG SAO LUU & HOAN TRA (BACKUP & RESTORE)
+-- ==========================================
+local function saveBackup(obj)
+    if backupProps[obj] then return end
+    local data = {}
+
+    if obj:IsA("BasePart") then
+        data.Color = obj.Color
+        data.Material = obj.Material
+        data.Transparency = obj.Transparency
+        data.CastShadow = obj.CastShadow
+        data.Reflectance = obj.Reflectance
+        if obj:IsA("MeshPart") then
+            data.TextureID = obj.TextureID
+        end
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then
+        data.Transparency = obj.Transparency
+    elseif obj:IsA("SurfaceAppearance") then
+        data.Parent = obj.Parent
+    elseif obj:IsA("SpecialMesh") then
+        data.TextureId = obj.TextureId
+    elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Beam") then
+        data.Enabled = obj.Enabled
+    elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+        data.Enabled = obj.Enabled
+    elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+        data.Enabled = obj.Enabled
+    elseif obj:IsA("Highlight") then
+        data.Enabled = obj.Enabled
+    elseif obj:IsA("PostEffect") then
+        data.Enabled = obj.Enabled
+    elseif obj:IsA("Atmosphere") or obj:IsA("Sky") or obj:IsA("Clouds") then
+        data.Parent = obj.Parent
+    elseif obj:IsA("Shirt") or obj:IsA("Pants") or obj:IsA("ShirtGraphic") or obj:IsA("CharacterMesh") then
+        data.Parent = obj.Parent
+    elseif obj:IsA("Humanoid") then
+        data.DisplayDistanceType = obj.DisplayDistanceType
+        data.HealthDisplayType = obj.HealthDisplayType
+    elseif obj:IsA("Sound") then
+        data.Volume = obj.Volume
+        data.IsPlaying = obj.IsPlaying
+    end
+
+    backupProps[obj] = data
+end
+
+local function saveEnvironmentBackup()
+    if next(lightingBackup) == nil then
+        lightingBackup.GlobalShadows = Lighting.GlobalShadows
+        lightingBackup.FogEnd = Lighting.FogEnd
+        lightingBackup.FogStart = Lighting.FogStart
+        lightingBackup.Brightness = Lighting.Brightness
+        lightingBackup.EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale
+        lightingBackup.EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale
+        lightingBackup.Ambient = Lighting.Ambient
+        lightingBackup.OutdoorAmbient = Lighting.OutdoorAmbient
+    end
+
+    if Terrain and next(terrainBackup) == nil then
+        terrainBackup.WaterWaveSize = Terrain.WaterWaveSize
+        terrainBackup.WaterWaveSpeed = Terrain.WaterWaveSpeed
+        terrainBackup.WaterReflectance = Terrain.WaterReflectance
+        terrainBackup.WaterTransparency = Terrain.WaterTransparency
+        terrainBackup.Decoration = Terrain.Decoration
+    end
+end
+
+local function removeCustomSky()
+    if customSkyInstance then
+        pcall(function()
+            customSkyInstance:Destroy()
+        end)
+        customSkyInstance = nil
+    end
+    local existing = Lighting:FindFirstChild("SUP_CustomGraySky")
+    if existing then
+        existing:Destroy()
+    end
+end
+
+local function restoreEverything()
+    removeCustomSky()
+
+    if next(lightingBackup) ~= nil then
+        Lighting.GlobalShadows = lightingBackup.GlobalShadows
+        Lighting.FogEnd = lightingBackup.FogEnd
+        Lighting.FogStart = lightingBackup.FogStart
+        Lighting.Brightness = lightingBackup.Brightness
+        Lighting.EnvironmentDiffuseScale = lightingBackup.EnvironmentDiffuseScale
+        Lighting.EnvironmentSpecularScale = lightingBackup.EnvironmentSpecularScale
+        Lighting.Ambient = lightingBackup.Ambient
+        Lighting.OutdoorAmbient = lightingBackup.OutdoorAmbient
+    end
+
+    if Terrain and next(terrainBackup) ~= nil then
+        Terrain.WaterWaveSize = terrainBackup.WaterWaveSize
+        Terrain.WaterWaveSpeed = terrainBackup.WaterWaveSpeed
+        Terrain.WaterReflectance = terrainBackup.WaterReflectance
+        Terrain.WaterTransparency = terrainBackup.WaterTransparency
+        Terrain.Decoration = terrainBackup.Decoration
+    end
+
+    pcall(function()
+        settings().Rendering.QualityLevel = originalQuality
+    end)
+
+    for obj, oldParent in pairs(hiddenInstances) do
+        if obj and oldParent and oldParent.Parent then
+            pcall(function()
+                obj.Parent = oldParent
+            end)
+        end
+    end
+    table.clear(hiddenInstances)
+
+    for obj, data in pairs(backupProps) do
+        if obj and obj.Parent then
+            pcall(function()
+                for prop, val in pairs(data) do
+                    if prop ~= "Parent" and prop ~= "IsPlaying" then
+                        obj[prop] = val
+                    end
+                end
+                if obj:IsA("Sound") and data.IsPlaying and not obj.IsPlaying then
+                    obj:Play()
+                end
+            end)
+        end
+    end
+end
+
+-- ==========================================
+-- LOGIC GIOI HAN KHUNG HINH (FPS CAPPER)
+-- ==========================================
+local function applyFpsCap(targetFps)
+    if fpsLimitConnection then
+        fpsLimitConnection:Disconnect()
+        fpsLimitConnection = nil
+    end
+
+    local hasSetFpsCap = false
+    if type(setfpscap) == "function" then
+        hasSetFpsCap = pcall(function()
+            setfpscap(targetFps)
+        end)
+    end
+
+    if not hasSetFpsCap and targetFps < 240 then
+        local frameTime = 1 / targetFps
+        fpsLimitConnection = RunService.RenderStepped:Connect(function()
+            local t0 = os.clock()
+            while os.clock() - t0 < frameTime do end
+        end)
+    end
+end
+
+-- ==========================================
+-- KHOI TAO GIAO DIEN MENU (NGOI SAO 4 CANH NHON NHU ANH)
+-- ==========================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "SUP_FixLag_UI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = parentGui
+
+-- Nut Ngoi Sao 4 Canh (Dung hinh anh ngoi sao 4 canh sac net)
+local StarBtn = Instance.new("TextButton")
+StarBtn.Name = "SUP_StarToggle"
+StarBtn.Size = UDim2.new(0, 48, 0, 48)
+StarBtn.Position = UDim2.new(0.1, 0, 0.25, 0)
+StarBtn.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+StarBtn.BorderSizePixel = 0
+StarBtn.Text = ""
+StarBtn.AutoButtonColor = false
+StarBtn.Visible = true
+StarBtn.Parent = ScreenGui
+
+Instance.new("UICorner", StarBtn).CornerRadius = UDim.new(1, 0)
+local StarStroke = Instance.new("UIStroke")
+StarStroke.Color = Color3.fromRGB(124, 77, 255)
+StarStroke.Thickness = 1.5
+StarStroke.Parent = StarBtn
+
+-- Bieu tuong Ngoi Sao 4 Canh nhon (Sparkle 4-point star)
+local StarIcon = Instance.new("ImageLabel")
+StarIcon.Name = "FourPointStar"
+StarIcon.Size = UDim2.new(0, 32, 0, 32)
+StarIcon.Position = UDim2.new(0.5, -16, 0.5, -16)
+StarIcon.BackgroundTransparency = 1
+StarIcon.Image = "rbxassetid://6031265976"
+StarIcon.ImageColor3 = Color3.fromRGB(140, 95, 255)
+StarIcon.Parent = StarBtn
+
+-- Khung Menu chinh (An mac dinh cho den khi bam vao Ngoi Sao 4 Canh)
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 535, 0, 518)
+MainFrame.Position = UDim2.new(0.5, -267, 0.5, -259)
+MainFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+MainFrame.BorderSizePixel = 0
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(38, 38, 44)
+MainStroke.Thickness = 1
+MainStroke.Parent = MainFrame
+
+-- Keo tha chung
+local function enableDrag(uiObj, onClickCallback)
+    local dragging = false
+    local dragMoved = false
+    local dragInput, dragStart, startPos
+
+    uiObj.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragMoved = false
+            dragStart = input.Position
+            startPos = uiObj.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if not dragMoved and onClickCallback then
+                        onClickCallback()
+                    end
+                end
+            end)
+        end
+    end)
+
+    uiObj.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 4 then
+                dragMoved = true
+            end
+            uiObj.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+enableDrag(MainFrame, nil)
+enableDrag(StarBtn, function()
+    MainFrame.Position = StarBtn.Position
+    StarBtn.Visible = false
+    MainFrame.Visible = true
+end)
+
+-- Sidebar
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 145, 1, 0)
+Sidebar.BackgroundColor3 = Color3.fromRGB(18, 18, 21)
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = MainFrame
+Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
+
+local Divider = Instance.new("Frame")
+Divider.Size = UDim2.new(0, 1, 1, 0)
+Divider.Position = UDim2.new(0, 145, 0, 0)
+Divider.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+Divider.BorderSizePixel = 0
+Divider.Parent = MainFrame
+
+local BrandBadge = Instance.new("Frame")
+BrandBadge.Size = UDim2.new(0, 8, 0, 8)
+BrandBadge.Position = UDim2.new(0, 15, 0, 23)
+BrandBadge.BackgroundColor3 = Color3.fromRGB(124, 77, 255)
+BrandBadge.Parent = Sidebar
+Instance.new("UICorner", BrandBadge).CornerRadius = UDim.new(1, 0)
+
+local BrandLabel = Instance.new("TextLabel")
+BrandLabel.Size = UDim2.new(1, -35, 0, 45)
+BrandLabel.Position = UDim2.new(0, 30, 0, 5)
+BrandLabel.BackgroundTransparency = 1
+BrandLabel.Text = "SUP"
+BrandLabel.TextColor3 = Color3.fromRGB(245, 245, 250)
+BrandLabel.Font = Enum.Font.GothamBold
+BrandLabel.TextSize = 17
+BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
+BrandLabel.Parent = Sidebar
+
+local TabBtn = Instance.new("Frame")
+TabBtn.Size = UDim2.new(1, -16, 0, 34)
+TabBtn.Position = UDim2.new(0, 8, 0, 55)
+TabBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+TabBtn.Parent = Sidebar
+Instance.new("UICorner", TabBtn).CornerRadius = UDim.new(0, 6)
+
+local TabIndicator = Instance.new("Frame")
+TabIndicator.Size = UDim2.new(0, 3, 0, 18)
+TabIndicator.Position = UDim2.new(0, 0, 0.5, -9)
+TabIndicator.BackgroundColor3 = Color3.fromRGB(124, 77, 255)
+TabIndicator.Parent = TabBtn
+Instance.new("UICorner", TabIndicator).CornerRadius = UDim.new(1, 0)
+
+local TabText = Instance.new("TextLabel")
+TabText.Size = UDim2.new(1, -20, 1, 0)
+TabText.Position = UDim2.new(0, 14, 0, 0)
+TabText.BackgroundTransparency = 1
+TabText.Text = "Fix Lag"
+TabText.TextColor3 = Color3.fromRGB(255, 255, 255)
+TabText.Font = Enum.Font.GothamSemibold
+TabText.TextSize = 13
+TabText.TextXAlignment = Enum.TextXAlignment.Left
+TabText.Parent = TabBtn
+
+-- Content
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -155, 1, -10)
+Content.Position = UDim2.new(0, 150, 0, 5)
+Content.BackgroundTransparency = 1
+Content.Parent = MainFrame
+
+local HeaderTitle = Instance.new("TextLabel")
+HeaderTitle.Size = UDim2.new(0, 180, 0, 20)
+HeaderTitle.Position = UDim2.new(0, 8, 0, 8)
+HeaderTitle.BackgroundTransparency = 1
+HeaderTitle.Text = "Fix Lag"
+HeaderTitle.TextColor3 = Color3.fromRGB(240, 240, 245)
+HeaderTitle.Font = Enum.Font.GothamBold
+HeaderTitle.TextSize = 14
+HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+HeaderTitle.Parent = Content
+
+local HeaderSub = Instance.new("TextLabel")
+HeaderSub.Size = UDim2.new(0, 220, 0, 16)
+HeaderSub.Position = UDim2.new(0, 8, 0, 26)
+HeaderSub.BackgroundTransparency = 1
+HeaderSub.Text = "FPS Booster & Auto Restore"
+HeaderSub.TextColor3 = Color3.fromRGB(130, 130, 140)
+HeaderSub.Font = Enum.Font.Gotham
+HeaderSub.TextSize = 11
+HeaderSub.TextXAlignment = Enum.TextXAlignment.Left
+HeaderSub.Parent = Content
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 26, 0, 26)
+MinBtn.Position = UDim2.new(1, -62, 0, 10)
+MinBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 15
+MinBtn.Parent = Content
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+local DestroyBtn = Instance.new("TextButton")
+DestroyBtn.Size = UDim2.new(0, 26, 0, 26)
+DestroyBtn.Position = UDim2.new(1, -30, 0, 10)
+DestroyBtn.BackgroundColor3 = Color3.fromRGB(180, 45, 55)
+DestroyBtn.Text = "X"
+DestroyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+DestroyBtn.Font = Enum.Font.GothamBold
+DestroyBtn.TextSize = 13
+DestroyBtn.Parent = Content
+Instance.new("UICorner", DestroyBtn).CornerRadius = UDim.new(0, 6)
+
+local Card = Instance.new("Frame")
+Card.Name = "EngineCard"
+Card.Size = UDim2.new(1, -12, 1, -56)
+Card.Position = UDim2.new(0, 6, 0, 48)
+Card.BackgroundColor3 = Color3.fromRGB(19, 19, 23)
+Card.Parent = Content
+Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 8)
+local CardStroke = Instance.new("UIStroke")
+CardStroke.Color = Color3.fromRGB(36, 36, 42)
+CardStroke.Thickness = 1
+CardStroke.Parent = Card
+
+local CardDot = Instance.new("Frame")
+CardDot.Size = UDim2.new(0, 8, 0, 8)
+CardDot.Position = UDim2.new(0, 12, 0, 16)
+CardDot.BackgroundColor3 = Color3.fromRGB(124, 77, 255)
+CardDot.Parent = Card
+Instance.new("UICorner", CardDot).CornerRadius = UDim.new(1, 0)
+
+local CardHeader = Instance.new("TextLabel")
+CardHeader.Size = UDim2.new(1, -34, 0, 32)
+CardHeader.Position = UDim2.new(0, 26, 0, 4)
+CardHeader.BackgroundTransparency = 1
+CardHeader.Text = "Fix Lag Engine"
+CardHeader.TextColor3 = Color3.fromRGB(235, 235, 240)
+CardHeader.Font = Enum.Font.GothamSemibold
+CardHeader.TextSize = 13
+CardHeader.TextXAlignment = Enum.TextXAlignment.Left
+CardHeader.Parent = Card
+
+local CardLine = Instance.new("Frame")
+CardLine.Size = UDim2.new(1, 0, 0, 1)
+CardLine.Position = UDim2.new(0, 0, 0, 38)
+CardLine.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+CardLine.BorderSizePixel = 0
+CardLine.Parent = Card
+
+-- ==========================================
+-- LOGIC XU LY FIX LAG CO HOAN TRA & SKY CUSTOM
+-- ==========================================
+local function hideInstance(obj)
+    if obj and obj.Parent and obj.Name ~= "SUP_CustomGraySky" and not hiddenInstances[obj] then
+        saveBackup(obj)
+        hiddenInstances[obj] = obj.Parent
+        pcall(function()
+            obj.Parent = nil
+        end)
+    end
+end
+
+local function applyCustomSky()
+    removeCustomSky()
+    local sky = Instance.new("Sky")
+    sky.Name = "SUP_CustomGraySky"
+    sky.SkyboxBk = CUSTOM_SKY_ID
+    sky.SkyboxDn = CUSTOM_SKY_ID
+    sky.SkyboxFt = CUSTOM_SKY_ID
+    sky.SkyboxLf = CUSTOM_SKY_ID
+    sky.SkyboxRt = CUSTOM_SKY_ID
+    sky.SkyboxUp = CUSTOM_SKY_ID
+    sky.Parent = Lighting
+    customSkyInstance = sky
+end
+
+local function hideAllSkyAndLighting()
+    saveEnvironmentBackup()
+    for _, v in ipairs(Lighting:GetChildren()) do
+        if v.Name ~= "SUP_CustomGraySky" and (v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") or v:IsA("Clouds")) then
+            hideInstance(v)
+        end
+    end
+    for _, v in ipairs(workspace:GetChildren()) do
+        if v:IsA("Clouds") or v:IsA("Sky") then
+            hideInstance(v)
+        end
+    end
+    if Terrain then
+        local clouds = Terrain:FindFirstChildOfClass("Clouds")
+        if clouds then hideInstance(clouds) end
+    end
+end
+
+local function applyEnvironment70()
+    hideAllSkyAndLighting()
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+    Lighting.FogStart = 9e9
+    Lighting.Ambient = Color3.fromRGB(130, 130, 130)
+    Lighting.OutdoorAmbient = Color3.fromRGB(130, 130, 130)
+    applyCustomSky()
+end
+
+local function applyMaxEnvironment100()
+    hideAllSkyAndLighting()
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+    Lighting.FogStart = 9e9
+    Lighting.Brightness = 0
+    Lighting.EnvironmentDiffuseScale = 0
+    Lighting.EnvironmentSpecularScale = 0
+    Lighting.Ambient = Color3.fromRGB(128, 128, 128)
+    Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+    applyCustomSky()
+
+    if Terrain then
+        Terrain.WaterWaveSize = 0
+        Terrain.WaterWaveSpeed = 0
+        Terrain.WaterReflectance = 0
+        Terrain.WaterTransparency = 1
+        Terrain.Decoration = false
+    end
+
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+end
+
+local function disableParticleObject(obj)
+    if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Beam") then
+        saveBackup(obj)
+        obj.Enabled = false
+    end
+end
+
+local function disableWorldUIObject(obj)
+    if obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+        saveBackup(obj)
+        obj.Enabled = false
+    elseif obj:IsA("Humanoid") then
+        saveBackup(obj)
+        obj.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+        obj.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+    end
+end
+
+local function processObject(obj, mode)
+    if not obj or not obj.Parent then return end
+
+    if isRemoveParticles then
+        disableParticleObject(obj)
+    end
+
+    if isRemoveWorldUI then
+        disableWorldUIObject(obj)
+    end
+
+    if mode == 0 then return end
+
+    if mode == 30 then
+        if obj:IsA("Texture") or obj:IsA("Decal") then
+            saveBackup(obj)
+            obj.Transparency = 1
+        elseif obj:IsA("SurfaceAppearance") then
+            hideInstance(obj)
+        elseif obj:IsA("MeshPart") then
+            saveBackup(obj)
+            obj.TextureID = ""
+        elseif obj:IsA("SpecialMesh") then
+            saveBackup(obj)
+            obj.TextureId = ""
+        end
+
+    elseif mode == 70 then
+        if obj:IsA("Texture") or obj:IsA("Decal") then
+            saveBackup(obj)
+            obj.Transparency = 1
+        elseif obj:IsA("SurfaceAppearance") then
+            hideInstance(obj)
+        elseif obj:IsA("BasePart") then
+            saveBackup(obj)
+            obj.Color = Color3.fromRGB(128, 128, 128)
+            obj.Material = Enum.Material.SmoothPlastic
+            obj.CastShadow = false
+            obj.Reflectance = 0
+            if obj:IsA("MeshPart") then
+                obj.TextureID = ""
+            end
+        elseif obj:IsA("SpecialMesh") then
+            saveBackup(obj)
+            obj.TextureId = ""
+        end
+
+    elseif mode == 100 then
+        disableWorldUIObject(obj)
+        if obj:IsA("Texture") or obj:IsA("Decal") then
+            saveBackup(obj)
+            obj.Transparency = 1
+        elseif obj:IsA("SurfaceAppearance") then
+            hideInstance(obj)
+        elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Beam") then
+            saveBackup(obj)
+            obj.Enabled = false
+        elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+            saveBackup(obj)
+            obj.Enabled = false
+        elseif obj:IsA("Clouds") or obj:IsA("Sky") then
+            hideInstance(obj)
+        elseif obj:IsA("Highlight") then
+            saveBackup(obj)
+            obj.Enabled = false
+        elseif obj:IsA("Shirt") or obj:IsA("Pants") or obj:IsA("ShirtGraphic") or obj:IsA("CharacterMesh") then
+            hideInstance(obj)
+        elseif obj:IsA("BasePart") then
+            saveBackup(obj)
+            obj.Transparency = 1
+            obj.CastShadow = false
+            obj.Reflectance = 0
+            obj.Material = Enum.Material.SmoothPlastic
+            if obj:IsA("MeshPart") then
+                obj.TextureID = ""
+            end
+        elseif obj:IsA("SpecialMesh") then
+            saveBackup(obj)
+            obj.TextureId = ""
+        elseif obj:IsA("Humanoid") then
+            for _, track in ipairs(obj:GetPlayingAnimationTracks()) do
+                track:Stop()
+            end
+        elseif obj:IsA("Sound") then
+            saveBackup(obj)
+            obj.Volume = 0
+            obj:Stop()
+        end
+    end
+end
+
+local function updateLoopState()
+    if descConnection then
+        descConnection:Disconnect()
+        descConnection = nil
+    end
+    if lightingConnection then
+        lightingConnection:Disconnect()
+        lightingConnection = nil
+    end
+    if playerGuiConnection then
+        playerGuiConnection:Disconnect()
+        playerGuiConnection = nil
+    end
+
+    local needScan = (activeMode > 0 or isRemoveParticles or isRemoveWorldUI)
+
+    if isLoopEnabled and needScan then
+        descConnection = workspace.DescendantAdded:Connect(function(obj)
+            if isLoopEnabled and needScan then
+                processObject(obj, activeMode)
+            end
+        end)
+
+        if isRemoveWorldUI or activeMode == 100 then
+            local pGui = player:FindFirstChild("PlayerGui")
+            if pGui then
+                playerGuiConnection = pGui.DescendantAdded:Connect(function(obj)
+                    if isLoopEnabled and (isRemoveWorldUI or activeMode == 100) then
+                        if obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+                            disableWorldUIObject(obj)
+                        end
+                    end
+                end)
+            end
+        end
+
+        if activeMode == 70 or activeMode == 100 then
+            lightingConnection = Lighting.ChildAdded:Connect(function(obj)
+                if isLoopEnabled and (activeMode == 70 or activeMode == 100) then
+                    if obj.Name ~= "SUP_CustomGraySky" and (obj:IsA("Sky") or obj:IsA("Atmosphere") or obj:IsA("PostEffect") or obj:IsA("Clouds")) then
+                        hideInstance(obj)
+                    end
+                end
+            end)
+        end
+    end
+end
+
+local function rebuildAllEffects()
+    restoreEverything()
+
+    if activeMode == 70 then
+        applyEnvironment70()
+    elseif activeMode == 100 then
+        applyMaxEnvironment100()
+    end
+
+    if activeMode > 0 or isRemoveParticles or isRemoveWorldUI then
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            processObject(obj, activeMode)
+        end
+
+        if isRemoveWorldUI or activeMode == 100 then
+            local pGui = player:FindFirstChild("PlayerGui")
+            if pGui then
+                for _, obj in ipairs(pGui:GetDescendants()) do
+                    if not obj:IsDescendantOf(ScreenGui) and (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")) then
+                        disableWorldUIObject(obj)
+                    end
+                end
+            end
+        end
+    end
+
+    updateLoopState()
+end
+
+local function setFixLagMode(mode)
+    activeMode = mode
+    for m, updateFunc in pairs(toggleUpdaters) do
+        if type(m) == "number" then
+            updateFunc(m == activeMode)
+        end
+    end
+    rebuildAllEffects()
+end
+
+-- ==========================================
+-- TAO CAC CONG TAC GAT KEM DONG GHI CHU
+-- ==========================================
+local function createToggleRow(yPos, titleText, noteText, defaultState, onToggle)
+    local Row = Instance.new("Frame")
+    Row.Size = UDim2.new(1, -24, 0, 46)
+    Row.Position = UDim2.new(0, 12, 0, yPos)
+    Row.BackgroundTransparency = 1
+    Row.Parent = Card
+
+    local TitleLabel = Instance.new("TextLabel")
+    TitleLabel.Size = UDim2.new(1, -55, 0, 20)
+    TitleLabel.Position = UDim2.new(0, 0, 0, 2)
+    TitleLabel.BackgroundTransparency = 1
+    TitleLabel.Text = titleText
+    TitleLabel.TextColor3 = Color3.fromRGB(235, 235, 242)
+    TitleLabel.Font = Enum.Font.GothamSemibold
+    TitleLabel.TextSize = 13
+    TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TitleLabel.Parent = Row
+
+    local NoteLabel = Instance.new("TextLabel")
+    NoteLabel.Size = UDim2.new(1, -55, 0, 18)
+    NoteLabel.Position = UDim2.new(0, 0, 0, 22)
+    NoteLabel.BackgroundTransparency = 1
+    NoteLabel.Text = noteText
+    NoteLabel.TextColor3 = Color3.fromRGB(135, 135, 148)
+    NoteLabel.Font = Enum.Font.Gotham
+    NoteLabel.TextSize = 11
+    NoteLabel.TextXAlignment = Enum.TextXAlignment.Left
+    NoteLabel.Parent = Row
+
+    local SwitchBg = Instance.new("TextButton")
+    SwitchBg.Size = UDim2.new(0, 42, 0, 22)
+    SwitchBg.Position = UDim2.new(1, -42, 0.5, -11)
+    SwitchBg.BackgroundColor3 = defaultState and Color3.fromRGB(124, 77, 255) or Color3.fromRGB(45, 45, 52)
+    SwitchBg.Text = ""
+    SwitchBg.AutoButtonColor = false
+    SwitchBg.Parent = Row
+    Instance.new("UICorner", SwitchBg).CornerRadius = UDim.new(1, 0)
+
+    local Knob = Instance.new("Frame")
+    Knob.Size = UDim2.new(0, 16, 0, 16)
+    Knob.Position = defaultState and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    Knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Knob.Parent = SwitchBg
+    Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+    local state = defaultState
+    local function setVisual(newState)
+        state = newState
+        SwitchBg.BackgroundColor3 = state and Color3.fromRGB(124, 77, 255) or Color3.fromRGB(45, 45, 52)
+        Knob.Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    end
+
+    SwitchBg.MouseButton1Click:Connect(function()
+        onToggle(not state, setVisual)
+    end)
+
+    return setVisual
+end
+
+-- 1. Nut Fix Lag 30%
+toggleUpdaters[30] = createToggleRow(
+    46,
+    "Fix Lag 30%",
+    "Xoa toan bo Texture, Decal (Tu hoan tra khi tat/doi muc)",
+    false,
+    function(newState)
+        setFixLagMode(newState and 30 or 0)
+    end
+)
+
+-- 2. Nut Fix Lag 70%
+toggleUpdaters[70] = createToggleRow(
+    98,
+    "Fix Lag 70%",
+    "Map xam, doi Sky tuy chinh, tat bong & fog (Co hoan tra)",
+    false,
+    function(newState)
+        setFixLagMode(newState and 70 or 0)
+    end
+)
+
+-- 3. Nut Fix Lag 100%
+toggleUpdaters[100] = createToggleRow(
+    150,
+    "Fix Lag 100% (Max Optimization)",
+    "Tang hinh block, doi Sky, xoa name tag, tex, hat & am thanh",
+    false,
+    function(newState)
+        setFixLagMode(newState and 100 or 0)
+    end
+)
+
+local SepLine = Instance.new("Frame")
+SepLine.Size = UDim2.new(1, -24, 0, 1)
+SepLine.Position = UDim2.new(0, 12, 0, 204)
+SepLine.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+SepLine.BorderSizePixel = 0
+SepLine.Parent = Card
+
+-- 4. Nut Xoa ParticleEmitter
+createToggleRow(
+    212,
+    "Xoa Hat (ParticleEmitter)",
+    "Tat hieu ung hat, khoi, lua, tia sang (Hoan tra khi tat)",
+    false,
+    function(newState, setVisual)
+        isRemoveParticles = newState
+        setVisual(isRemoveParticles)
+        rebuildAllEffects()
+    end
+)
+
+-- 5. Nut Xoa UI Tren Part & Lo Lung
+createToggleRow(
+    264,
+    "Xoa UI Tren Part & Lo Lung",
+    "Tat bang chu tren mat block (SurfaceGui) & UI lo lung (BillboardGui)",
+    false,
+    function(newState, setVisual)
+        isRemoveWorldUI = newState
+        setVisual(isRemoveWorldUI)
+        rebuildAllEffects()
+    end
+)
+
+-- 6. Nut Bat/Tat Loop Fix Lag
+createToggleRow(
+    316,
+    "Auto Loop Fix Lag",
+    "Tu dong ap dung fix lag cho vat the & bau troi moi sinh ra",
+    true,
+    function(newState, setVisual)
+        isLoopEnabled = newState
+        setVisual(isLoopEnabled)
+        updateLoopState()
+    end
+)
+
+local SepLine2 = Instance.new("Frame")
+SepLine2.Size = UDim2.new(1, -24, 0, 1)
+SepLine2.Position = UDim2.new(0, 12, 0, 368)
+SepLine2.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+SepLine2.BorderSizePixel = 0
+SepLine2.Parent = Card
+
+-- ==========================================
+-- 7. BO DIEU CHINH TANG / GIAM FPS (5 -> MAX 240)
+-- ==========================================
+local FpsRow = Instance.new("Frame")
+FpsRow.Size = UDim2.new(1, -24, 0, 50)
+FpsRow.Position = UDim2.new(0, 12, 0, 376)
+FpsRow.BackgroundTransparency = 1
+FpsRow.Parent = Card
+
+local FpsTitle = Instance.new("TextLabel")
+FpsTitle.Size = UDim2.new(1, -115, 0, 20)
+FpsTitle.Position = UDim2.new(0, 0, 0, 2)
+FpsTitle.BackgroundTransparency = 1
+FpsTitle.Text = "Gioi Han FPS (5 - Max 240)"
+FpsTitle.TextColor3 = Color3.fromRGB(235, 235, 242)
+FpsTitle.Font = Enum.Font.GothamSemibold
+FpsTitle.TextSize = 13
+FpsTitle.TextXAlignment = Enum.TextXAlignment.Left
+FpsTitle.Parent = FpsRow
+
+local FpsNote = Instance.new("TextLabel")
+FpsNote.Size = UDim2.new(1, -115, 0, 26)
+FpsNote.Position = UDim2.new(0, 0, 0, 22)
+FpsNote.BackgroundTransparency = 1
+FpsNote.Text = "Giam khung hinh trong luc treo farm co the giam ganh nang may"
+FpsNote.TextColor3 = Color3.fromRGB(135, 135, 148)
+FpsNote.Font = Enum.Font.Gotham
+FpsNote.TextSize = 11
+FpsNote.TextWrapped = true
+FpsNote.TextXAlignment = Enum.TextXAlignment.Left
+FpsNote.Parent = FpsRow
+
+local FpsControlBox = Instance.new("Frame")
+FpsControlBox.Size = UDim2.new(0, 108, 0, 28)
+FpsControlBox.Position = UDim2.new(1, -108, 0.5, -14)
+FpsControlBox.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+FpsControlBox.Parent = FpsRow
+Instance.new("UICorner", FpsControlBox).CornerRadius = UDim.new(0, 6)
+
+local FpsDecBtn = Instance.new("TextButton")
+FpsDecBtn.Size = UDim2.new(0, 26, 1, 0)
+FpsDecBtn.Position = UDim2.new(0, 0, 0, 0)
+FpsDecBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
+FpsDecBtn.Text = "-"
+FpsDecBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+FpsDecBtn.Font = Enum.Font.GothamBold
+FpsDecBtn.TextSize = 14
+FpsDecBtn.Parent = FpsControlBox
+Instance.new("UICorner", FpsDecBtn).CornerRadius = UDim.new(0, 6)
+
+local FpsValueLabel = Instance.new("TextLabel")
+FpsValueLabel.Size = UDim2.new(1, -52, 1, 0)
+FpsValueLabel.Position = UDim2.new(0, 26, 0, 0)
+FpsValueLabel.BackgroundTransparency = 1
+FpsValueLabel.Text = "240"
+FpsValueLabel.TextColor3 = Color3.fromRGB(140, 95, 255)
+FpsValueLabel.Font = Enum.Font.GothamBold
+FpsValueLabel.TextSize = 12
+FpsValueLabel.Parent = FpsControlBox
+
+local FpsIncBtn = Instance.new("TextButton")
+FpsIncBtn.Size = UDim2.new(0, 26, 1, 0)
+FpsIncBtn.Position = UDim2.new(1, -26, 0, 0)
+FpsIncBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
+FpsIncBtn.Text = "+"
+FpsIncBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+FpsIncBtn.Font = Enum.Font.GothamBold
+FpsIncBtn.TextSize = 14
+FpsIncBtn.Parent = FpsControlBox
+Instance.new("UICorner", FpsIncBtn).CornerRadius = UDim.new(0, 6)
+
+local function updateFpsDisplay()
+    local val = fpsSteps[currentFpsIndex]
+    FpsValueLabel.Text = (val == 240) and "Max 240" or tostring(val)
+    applyFpsCap(val)
+end
+
+FpsDecBtn.MouseButton1Click:Connect(function()
+    if currentFpsIndex > 1 then
+        currentFpsIndex = currentFpsIndex - 1
+        updateFpsDisplay()
+    end
+end)
+
+FpsIncBtn.MouseButton1Click:Connect(function()
+    if currentFpsIndex < #fpsSteps then
+        currentFpsIndex = currentFpsIndex + 1
+        updateFpsDisplay()
+    end
+end)
+
+updateFpsDisplay()
+
+-- Nut Thu Gon (-) -> Bien thanh icon Ngoi Sao 4 Canh
+MinBtn.MouseButton1Click:Connect(function()
+    StarBtn.Position = MainFrame.Position
+    MainFrame.Visible = false
+    StarBtn.Visible = true
+end)
+
+-- Nut Xoa Hoan Toan Menu (X) -> Hoan tra lai tat ca roi xoa GUI
+DestroyBtn.MouseButton1Click:Connect(function()
+    activeMode = 0
+    isLoopEnabled = false
+    isRemoveParticles = false
+    isRemoveWorldUI = false
+    if descConnection then
+        descConnection:Disconnect()
+        descConnection = nil
+    end
+    if lightingConnection then
+        lightingConnection:Disconnect()
+        lightingConnection = nil
+    end
+    if playerGuiConnection then
+        playerGuiConnection:Disconnect()
+        playerGuiConnection = nil
+    end
+    if fpsLimitConnection then
+        fpsLimitConnection:Disconnect()
+        fpsLimitConnection = nil
+    end
+    pcall(function()
+        if type(setfpscap) == "function" then
+            setfpscap(60)
+        end
+    end)
+    restoreEverything()
+    ScreenGui:Destroy()
+end)
